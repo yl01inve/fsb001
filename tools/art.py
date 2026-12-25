@@ -20,6 +20,13 @@ class Bank:
         if t in s.map: return s.map[t]
         i = len(s.tiles); s.tiles.append(t); s.map[t] = i
         return i
+    def add_new(s, t):
+        # append without de-duplication: keeps a run of tiles contiguous (used
+        # for 2x2 glyphs so base..base+3 are always the four quadrants).
+        t = tuple(t)
+        i = len(s.tiles); s.tiles.append(t)
+        s.map.setdefault(t, i)
+        return i
     def chr(s):
         assert len(s.tiles) <= 256, 'CHR bank overflow: %d tiles' % len(s.tiles)
         out = bytearray()
@@ -75,7 +82,7 @@ FT = {
  'rock' : (["11333311","13322331","33222233","32111123","32111123","32222223","13.22.31","11133111"], 2, 1),
  'mountain':(["11111111","11221111","12222111","12222211","11111111","12221111","12222111","11111111"], 2, 1),
  'water': (["22222222","23223223","32222222","22233222","23222232","22222222","22322223","32222222"], 2, 1),
- 'shallow':(["23222222","22223222","22222322","23222222","22222322","22232222","22222232","22222222"], 2, 1),
+ 'shallow':(["23222222","22223222","22222322","23222222","22222322","22232222","22222232","22222222"], 2, 0),
  'wall' : (["33333333","32222223","32222223","33333333","22222222","33223322","33223322","33223322"], 1, 1),
  'roof' : (["33333333","13313131","31313131","13131313","31313131","13131313","31313131","13131313"], 1, 1),
  'door' : (["33333333","30000003","30000003","30011003","30011003","30011003","30000003","33333333"], 1, 1),
@@ -235,17 +242,39 @@ def hanzi_rows(ch):
     a = (np.asarray(im) > 128).astype(int)
     return a
 
-HANZI = {}
+# Glyphs are stored as monochrome 16x16 bitmaps (32 bytes: 16 rows x 2 bytes)
+# and streamed into CHR-RAM at runtime, so the vocabulary is NOT limited to the
+# 256 background tiles. GLYPHS is the ordered set of every glyph used.
+GLYPHS = []
+GLYPH_MONO = {}
 def add_hanzi(ch):
-    if ch in HANZI: return HANZI[ch]
+    if ch in GLYPH_MONO:
+        return GLYPHS.index(ch)
     a = hanzi_rows(ch)
-    ids = []
+    rows = []
+    for y in range(16):
+        hi = lo = 0
+        for x in range(8):
+            if a[y][x]: hi |= 0x80 >> x
+            if a[y][x + 8]: lo |= 0x80 >> x
+        rows += [hi, lo]
+    GLYPH_MONO[ch] = rows
+    GLYPHS.append(ch)
+    return GLYPHS.index(ch)
+
+# Resident CJK glyphs (always-visible UI text: HUD/menu/battle words) are baked
+# as fixed background tiles, so they are never clobbered by the streamed window.
+RES_TILE_BASE = len(bg.tiles)
+RCJK = []
+def res_glyph(ch):
+    if ch in RCJK: return RCJK.index(ch)
+    a = hanzi_rows(ch)
     for ty in range(2):
         for tx in range(2):
             t = [3 if a[ty*8+y][tx*8+x] else 0 for y in range(8) for x in range(8)]
-            ids.append(bg.add(t))
-    HANZI[ch] = ids
-    return ids
+            bg.add_new(t)
+    RCJK.append(ch)
+    return len(RCJK) - 1
 
 # ---------------------------------------------------------------- maps
 def rows_to_ids(rows, W=32, H=24):
@@ -256,132 +285,262 @@ def rows_to_ids(rows, W=32, H=24):
         out += [MC[c] for c in r]
     return out
 
-def build_area(fill, edge='='):
-    return [[edge] + [fill]*30 + [edge] for _ in range(24)]
+def grid(fill='G'):
+    return [[fill]*32 for _ in range(24)]
+def bord(m, c='M'):
+    for x in range(32): m[0][x] = c; m[23][x] = c
+    for y in range(24): m[y][0] = c; m[y][31] = c
+def put(m, y, x, s):
+    for i, c in enumerate(s): m[y][x+i] = c
+def box(m, x0, y0, x1, y1, c):
+    for y in range(y0, y1+1):
+        for x in range(x0, x1+1): m[y][x] = c
+def house(m, x, y):
+    put(m, y, x, 'OOO'); put(m, y+1, x, '#D#')
+def gate(m, row, col):                 # open a 2-wide warp gate
+    m[row][col] = 'X'; m[row][col+1] = 'X'
+def to_ids(m): return [MC[c] for row in m for c in row]
+def fin(m, nm):
+    for i, r in enumerate(m):
+        assert len(r) == 32, (nm, i, len(r))
+    return [''.join(r) for r in m]
 
-def put(row, x, s):
-    for i, c in enumerate(s): row[x+i] = c
+def mk_town(col=14):
+    m = grid('G'); bord(m, '#')
+    house(m, 3, 2); house(m, 22, 2); house(m, 3, 16); house(m, 22, 16)
+    box(m, col-3, 4, col+6, 22, 'P')
+    m[9][6] = 'V'
+    for (x, y) in [(2,7),(7,11),(26,11),(29,7),(8,13),(25,13),(4,20),(28,20),(1,1),(30,1)]:
+        m[y][x] = 't'
+    gate(m, 23, col)
+    return m
 
-# ---- Area 0 : 陳塘關 town (brick border, gate at south centre) ----
-A0 = build_area('G')
-for i in range(24): A0[i][0] = '='; A0[i][31] = '='
-A0[0] = list('='*32); A0[23] = list('='*32)
-A0[23][14] = 'X'; A0[23][15] = 'X'          # south gate (warp)
-for y in (2, 3):                            # two houses
-    put(A0[y], 3, 'OOO'); put(A0[y+1], 3, '#D#'); put(A0[y], 21, 'OOO'); put(A0[y+1], 21, '#D#')
-path_cols = list(range(11, 21))
-for y in range(4, 24):
-    for x in path_cols: A0[y][x] = 'P'
-put(A0[9], 5, 'V')                           # well (off the path)
-for y in range(12, 24):
-    for x in range(1, 11): A0[y][x] = 'G'
-for y in range(12, 24):
-    for x in range(21, 31): A0[y][x] = 'G'
-for (x, y) in [(2,6),(6,9),(25,9),(28,6),(4,18),(27,18),(8,14),(24,14)]:
-    A0[y][x] = 't'                           # trees
-A0 = [''.join(r) for r in A0]
+def mk_field(exit_col=30, exit_row=11):
+    m = grid('G'); bord(m, 'M')
+    for y in range(8, 16):
+        for x in range(1, 31): m[y][x] = 'P'      # road
+    for (x, y) in [(3,3),(6,4),(24,4),(28,3),(4,20),(10,20),(22,20),(28,18),(8,6),(22,6)]:
+        m[y][x] = 't'
+    for (x, y) in [(7,5),(23,5),(9,18),(21,18)]:
+        m[y][x] = 'R'
+    m[0][14] = 'P'; m[0][15] = 'P'                # north entrance
+    m[exit_row][exit_col] = 'X'; m[exit_row+1][exit_col] = 'X'
+    return m
 
-# ---- Area 1 : 東海之濱 coast (grass -> sand -> shallow -> deep water), east warp ----
-A1 = build_area('G')
-for i in range(24): A1[i][0] = '='; A1[i][31] = '='
-A1[0] = list('='*32)
-A1[0][14] = 'G'; A1[0][15] = 'G'             # entrance from town
-for y in range(6, 9):
-    for x in range(1, 31): A1[y][x] = 'S'
-for y in range(9, 13):
-    for x in range(1, 31): A1[y][x] = 'w'
-for y in range(13, 24):
-    for x in range(1, 31): A1[y][x] = 'W'
-for (x, y) in [(2,16),(3,17),(4,18),(28,16),(27,17),(26,18),(29,10),(2,10)]:
-    A1[y][x] = 'R'
-for (x, y) in [(3,2),(27,2),(6,4),(24,4),(2,5),(29,5)]:
-    A1[y][x] = 't'
-A1[7][29] = 'X'; A1[8][29] = 'X'             # east whirlpool (warp, on sand)
-A1 = [''.join(r) for r in A1]
+def mk_coast():
+    m = grid('G'); bord(m, 'M')
+    m[0][14] = 'G'; m[0][15] = 'G'
+    box(m, 1, 6, 30, 8, 'S')
+    box(m, 1, 9, 30, 12, 'w')
+    box(m, 1, 13, 30, 22, 'W')
+    for (x, y) in [(5,16),(7,18),(26,17),(25,18)]:
+        m[y][x] = 'R'
+    for (x, y) in [(3,2),(27,2),(6,4),(24,4),(2,4),(29,4)]:
+        m[y][x] = 't'
+    m[7][29] = 'X'; m[8][29] = 'X'                # east whirlpool
+    return m
 
-# ---- Area 2 : 東海龍宮 dragon palace (stone floor, pillars) ----
-A2 = build_area('p', edge='b')
-for i in range(24): A2[i][0] = 'b'; A2[i][31] = 'b'
-A2[0] = list('b'*32); A2[23] = list('b'*32)
-A2[23][1] = 'p'; A2[23][0] = 'p'             # entrance lower-left
-for y in (3, 6, 10, 14, 18):
-    for x in (5, 11, 20, 26): A2[y][x] = 'L'
-put(A2[21], 2, 'AA')                         # ornament
-A2 = [''.join(r) for r in A2]
+def mk_river():
+    m = grid('G'); bord(m, 'M')
+    m[0][14] = 'G'; m[0][15] = 'G'
+    box(m, 1, 5, 30, 19, 'W')                     # wide river
+    for y in range(10, 14):
+        for x in range(1, 31): m[y][x] = 'w'      # wide horizontal ford
+    for y in range(5, 20): m[y][14] = 'w'; m[y][15] = 'w'   # vertical crossing
+    for (x, y) in [(6,5),(22,5),(6,19),(22,19),(13,2),(17,2),(13,21),(17,21)]:
+        if m[y][x] == 'W' or m[y][x] == 'G': m[y][x] = 'R'
+    m[11][29] = 'X'; m[12][29] = 'X'              # east across the ford
+    return m
 
-for nm, arr in (('A0', A0), ('A1', A1), ('A2', A2)):
-    assert len(arr) == 24, (nm, len(arr))
-    for i, r in enumerate(arr):
-        assert len(r) == 32, (nm, i, len(r), r)
+def mk_palace():
+    m = grid('p'); bord(m, 'b')
+    box(m, 1, 20, 3, 22, 'p')                     # entrance (lower-left)
+    for (x, y) in [(6,4),(25,4),(6,18),(25,18),(15,4),(16,4)]:
+        m[y][x] = 'L'
+    put(m, 21, 3, 'AA')
+    m[21][1] = 'X'; m[22][1] = 'X'                # west exit
+    return m
 
-MAPS = [rows_to_ids(A0), rows_to_ids(A1), rows_to_ids(A2)]
+def mk_mountain():
+    m = grid('M'); bord(m, 'M')
+    box(m, 13, 1, 18, 22, 'G')                    # a valley path up
+    box(m, 6, 4, 12, 7, 'G'); box(m, 19, 10, 25, 13, 'G')
+    for (x, y) in [(5,3),(26,3),(5,20),(26,20),(10,15),(21,6)]:
+        m[y][x] = 'R'
+    m[23][14] = 'G'; m[23][15] = 'G'              # south entrance
+    m[0][15] = 'X'; m[0][16] = 'X'                # north exit
+    return m
+
+def mk_cave():
+    m = grid('R'); bord(m, 'M')                   # rock interior
+    box(m, 2, 3, 29, 22, 'R')
+    box(m, 4, 6, 27, 20, 'G')                      # open chamber (floor)
+    for (x, y) in [(8,9),(9,9),(20,9),(21,9),(8,15),(21,15)]:
+        m[y][x] = 'R'
+    m[21][14] = 'G'; m[21][15] = 'G'; m[22][14] = 'G'; m[22][15] = 'G'   # south entrance
+    m[6][14] = 'X'; m[6][15] = 'X'                # north exit (top of the chamber)
+    return m
+
+def mk_city():
+    m = grid('P'); bord(m, '#')
+    box(m, 1, 1, 30, 22, 'P')
+    house(m, 2, 2); house(m, 26, 2); house(m, 2, 17); house(m, 26, 17)
+    for y in (5, 11, 17):
+        for x in (10, 21): m[y][x] = 'L'
+    m[21][14] = 'P'; m[21][15] = 'P'
+    m[22][14] = 'X'; m[22][15] = 'X'              # south gate
+    return m
+
+A0 = fin(mk_town(14), 'town')
+A1 = fin(mk_field(30, 11), 'field')
+A2 = fin(mk_coast(), 'coast')
+A3 = fin(mk_river(), 'river')
+A4 = fin(mk_palace(), 'palace')
+A5 = fin(mk_mountain(), 'mountain')
+A6 = fin(mk_cave(), 'cave')
+A7 = fin(mk_mountain(), 'mountain2')
+A8 = fin(mk_cave(), 'cave2')
+A9 = fin(mk_field(30, 11), 'field2')
+A10 = fin(mk_city(), 'city')
+
+AREAS = [A0, A1, A2, A3, A4, A5, A6, A7, A8, A9, A10]
+MAPS = [rows_to_ids(m) for m in AREAS]
+
+def rle(ids):
+    # (tile,count) run pairs, terminated by a count-0 pair. Decoded into the
+    # nametable shadow at runtime by build_map_nt.
+    out = []; i = 0; n = len(ids)
+    while i < n:
+        v = ids[i]; j = i + 1
+        while j < n and ids[j] == v and j - i < 255: j += 1
+        out += [v, j - i]; i = j
+    out += [0, 0]
+    return out
 
 # ---------------------------------------------------------------- objects
 # player spawn per area (pixel x,y) ; entering a new area places player here
-SPAWN = [(15*8, 12*8), (14*8, 2*8), (2*8, 21*8)]
+SPAWN = [(112,152),(112,32),(16,88),(112,32),(232,168),(112,160),(112,144),
+         (112,160),(112,144),(112,32),(112,152)]
 # warps: (area, cellX, cellY, targetArea, spawnX, spawnY)
-WARPS = [(0, 14, 23, 1, 112, 16), (0, 15, 23, 1, 112, 16),
-         (1, 29, 7, 2, 16, 168), (1, 29, 8, 2, 16, 168)]
-# npc: (area, x, y, kind)  kind 0=李靖 1=太乙真人 ; npc0 at (10,10) npc1 at (17,7)
-NPCS = [(0, 9*8, 9*8, 0), (0, 16*8, 6*8, 1)]
-# enemies: (area, x, y, typeidx)  0=shrimp 1=crab 2=yaksha
-ENEMIES = [(1, 8*8, 4*8, 0), (1, 20*8, 5*8, 0), (1, 14*8, 8*8, 0),
-           (2, 16*8, 14*8, 1), (2, 16*8, 5*8, 9)]   # 9 = boss marker
+WARPS = [
+ (0,14,23,1,112,32),(0,15,23,1,112,32),
+ (1,14,0,0,112,152),(1,15,0,0,112,152),(1,30,11,2,16,88),(1,30,12,2,16,88),
+ (2,29,7,3,112,32),(2,29,8,3,112,32),
+ (3,14,0,2,16,88),(3,15,0,2,16,88),(3,29,11,4,232,168),(3,29,12,4,232,168),
+ (4,1,21,5,112,160),(4,1,22,5,112,160),
+ (5,14,23,4,232,168),(5,15,23,4,232,168),(5,15,0,6,112,144),(5,16,0,6,112,144),
+ (6,14,21,5,112,160),(6,15,21,5,112,160),(6,14,6,7,112,160),(6,15,6,7,112,160),
+ (7,14,23,6,112,144),(7,15,23,6,112,144),(7,15,0,8,112,144),(7,16,0,8,112,144),
+ (8,14,21,7,112,160),(8,15,21,7,112,160),(8,14,6,9,112,32),(8,15,6,9,112,32),
+ (9,14,0,8,112,144),(9,15,0,8,112,144),(9,30,11,10,112,152),(9,30,12,10,112,152),
+]
+# npc: (area, x, y, kind)  0=李靖 1=太乙真人 2=村民
+NPCS = [(0,72,72,0),(0,128,48,1),(0,192,80,2),
+        (8,128,80,1),
+        (10,48,128,2),(10,208,128,2)]
+# enemies: (area, x, y, type)  see ENEMYTYPE below
+ENEMIES = [
+ (1,64,96,0),(1,160,96,0),(1,112,104,0),
+ (2,48,32,1),(2,192,32,1),
+ (3,64,88,1),(3,176,88,2),(3,112,56,2),
+ (4,128,112,3),(4,128,48,7),
+ (5,112,96,2),(5,128,144,3),
+ (6,112,112,4),(6,128,80,8),
+ (7,112,96,4),(7,128,144,5),
+ (8,160,40,5),
+ (9,64,96,5),(9,176,96,6),(9,112,104,6),
+ (10,128,112,6),(10,128,40,9),
+]
+# enemy types: (sprite key, hp, atk, def, exp, gold) ; sprite 3 = 24x24 boss
+ENEMYTYPE = [
+ ('shrimp',10,6,2,6,3),      # 0 蝦兵
+ ('crab',16,8,3,10,6),       # 1 蟹將
+ ('yaksha',24,9,4,16,10),    # 2 夜叉
+ ('crab',32,11,5,22,14),     # 3 龜丞相
+ ('yaksha',44,12,6,30,20),   # 4 龍兵
+ ('crab',58,14,7,40,26),     # 5 石怪
+ ('yaksha',74,16,8,55,34),   # 6 狐妖
+ ('boss',50,12,5,0,0),       # 7 敖丙
+ ('boss',74,14,7,0,0),       # 8 石磯
+ ('boss',132,18,10,0,0),     # 9 紂王 (final)
+]
+ENEMY_SPR = {'shrimp':0,'crab':1,'yaksha':2,'boss':3}
 
 # ---------------------------------------------------------------- text
-# tokens: ascii chars as-is; hanzi -> 0x80+idx (assigned on the fly). 0xFF=end, 0x0A=newline
-HORDER = []
-def enc(s):
-    out = []
+# Two string kinds:
+#  UI  (mode 0): [0x00, tokens..., 0xFF]  -- CJK tokens 0x80+resident_id, ASCII = tile id
+#  DLG (mode 1): [0x01, n, gids..., tokens..., 0xFF] -- CJK 0xC0+slot; glyphs streamed
+#      into the font window (FONTBASE + slot*4) before drawing.
+def enc_ui(s):
+    out = [0x00]
     for ch in s:
         if ch == '\n': out.append(0x0A); continue
         if ch in ASCII_ID: out.append(ASCII_ID[ch]); continue
-        add_hanzi(ch)
-        if ch not in HORDER: HORDER.append(ch)
-        out.append(0x80 + HORDER.index(ch))
+        out.append(0x80 + res_glyph(ch))
     out.append(0xFF)
     return out
 
-STRINGS = {
- 'title1': enc('封神榜'),
- 'title2': enc('伏魔三太子'),
- 'menu0':  enc('對話'), 'menu1': enc('法術'), 'menu2': enc('調查'), 'menu3': enc('狀態'),
- 'npc_lijing': enc('哪吒除妖!'),
- 'npc_sage':   enc('乾坤圈'),
- 'found':      enc('仙丹'),
- 'area0': enc('陳塘關'), 'area1': enc('東海'), 'area2': enc('龍宮'),
- 'bat_atk': enc('攻擊'), 'bat_mag': enc('法術'), 'bat_itm': enc('仙丹'), 'bat_run': enc('逃走'),
- 'bs_hit':  enc('攻擊'),
- 'bs_mag':  enc('乾坤圈'),
- 'bs_itm':  enc('仙丹'),
- 'bs_win':  enc('勝'),
- 'bs_hurt': enc('傷'),
- 'bs_lvl':  enc('升'),
- 'bs_dead': enc('敗'),
- 'bs_run':  enc('逃'),
- 'boss_line': enc('吃我一戟'),
- 'cleared1': enc('過關'),
- 'cleared2': enc('東海'),
- 'clear_sub': enc('哪吒除妖'),
- 'gameover': enc('敗'),
- 'auto':  enc('自動'),
- 'lbl_hp': enc('命'), 'lbl_mp': enc('氣'), 'lbl_lv': enc('級'), 'lbl_g': enc('金'),
+# UI text (resident) must be encoded first so the resident tiles + FONTBASE settle.
+UI_STRINGS = {
+ 'menu0': enc_ui('對話'), 'menu1': enc_ui('法術'), 'menu2': enc_ui('調查'), 'menu3': enc_ui('狀態'),
+ 'bat_atk': enc_ui('攻擊'), 'bat_mag': enc_ui('法術'), 'bat_itm': enc_ui('仙丹'), 'bat_run': enc_ui('逃走'),
+ 'bs_hit': enc_ui('攻擊'), 'bs_mag': enc_ui('乾坤圈'), 'bs_itm': enc_ui('仙丹'),
+ 'bs_win': enc_ui('勝'), 'bs_hurt': enc_ui('傷'), 'bs_lvl': enc_ui('升'),
+ 'bs_dead': enc_ui('敗'), 'bs_run': enc_ui('逃'), 'auto': enc_ui('自動'),
+ 'lbl_hp': enc_ui('命'), 'lbl_mp': enc_ui('氣'), 'lbl_lv': enc_ui('級'), 'lbl_g': enc_ui('金'),
 }
-HANZI_NAMES = list(HORDER)
+FONTBASE = (len(bg.tiles) + 3) & ~3
+assert FONTBASE <= 232, 'resident BG tiles %d too many' % FONTBASE
+FONT_SLOTS = (256 - FONTBASE) // 4
+
+def enc_dlg(s):
+    slots = []
+    toks = []
+    for ch in s:
+        if ch == '\n': toks.append(0x0A); continue
+        if ch in ASCII_ID: toks.append(ASCII_ID[ch]); continue
+        gid = add_hanzi(ch)
+        if gid not in slots: slots.append(gid)
+        assert len(slots) <= FONT_SLOTS, 'dialog needs %d glyphs > %d slots' % (len(slots), FONT_SLOTS)
+        toks.append(0xC0 + slots.index(gid))
+    toks.append(0xFF)
+    return [0x01, len(slots)] + slots + toks
+
+DLG_STRINGS = {
+ 'title_banner': enc_dlg('封神榜\n\n\n伏魔三太子'),
+ 'npc_lijing': enc_dlg('哪吒除妖!'),
+ 'npc_sage':   enc_dlg('哪吒聽令'),
+ 'npc_villager': enc_dlg('東海有變'),
+ 'found':      enc_dlg('仙丹'),
+  'boss_line': enc_dlg('吃我一戟'),
+  'gate':      enc_dlg('妖孽未除'),
+ 'clear_banner': enc_dlg('過關\n\n\n\n哪吒除妖'),
+ 'gameover': enc_dlg('敗'),
+}
+STRINGS = {**UI_STRINGS, **DLG_STRINGS}
+HANZI_NAMES = list(GLYPHS)
 
 # ---------------------------------------------------------------- CPU waypoints
 # per area list of (kind, x, y); kind 0=walk 1=talk 2=warp
 CPU = {
- 0: [(1, 9*8, 10*8), (1, 16*8, 7*8), (0, 14*8, 23*8)],
- 1: [(0, 8*8, 4*8), (0, 20*8, 5*8), (0, 14*8, 8*8), (0, 28*8, 7*8)],
- 2: [(0, 16*8, 14*8), (0, 16*8, 5*8)],
+ 0:  [(1, 72, 72), (1, 128, 48), (0, 112, 180)],
+ 1:  [(0, 112, 88), (0, 240, 88)],
+ 2:  [(0, 16, 88), (0, 232, 56)],
+ 3:  [(0, 112, 88), (0, 232, 88)],
+ 4:  [(0, 232, 120), (0, 128, 48), (0, 8, 168)],
+ 5:  [(0, 120, 4)],
+ 6:  [(0, 128, 80), (0, 112, 4)],
+ 7:  [(0, 120, 4)],
+ 8:  [(1, 128, 88), (0, 112, 4)],
+ 9:  [(0, 112, 88), (0, 240, 88)],
+ 10: [(0, 128, 120), (0, 128, 48)],
 }
 
 # ---------------------------------------------------------------- output
-(BUILD / 'chr.bin').write_bytes(spr.chr() + bg.chr())
-print('sprite tiles %d  bg tiles %d  hanzi %d' % (len(spr.tiles), len(bg.tiles), len(HORDER)))
-assert len(bg.tiles) <= 256, 'BG bank %d > 256' % len(bg.tiles)
-assert len(spr.tiles) <= 256, 'SPR bank %d > 256' % len(spr.tiles)
+# chr.bin layout: SPR pattern table (tile 0..255 = $0000) then BG ($1000).
+(BUILD / 'chr.bin').write_bytes(spr.chr().ljust(4096, b'\x00') + bg.chr().ljust(4096, b'\x00'))
+assert len(spr.tiles) <= 256, 'SPR tiles %d > 256' % len(spr.tiles)
+assert len(bg.tiles) <= 256, 'BG tiles %d > 256' % len(bg.tiles)
 
 asm = ['; generated by tools/art.py -- do not edit', '.segment "RODATA"']
 def bytes_(label, data):
@@ -390,8 +549,12 @@ def bytes_(label, data):
     for i in range(0, len(data), 16):
         asm.append('  .byte ' + ','.join('$%02X' % (v & 255) for v in data[i:i+16]))
 
-# hanzi -> glyph id mapping strings (for encoder/reference)
-bytes_('map0', MAPS[0]); bytes_('map1', MAPS[1]); bytes_('map2', MAPS[2])
+# RLE-compressed area maps + the area->map pointer table
+for i, m in enumerate(MAPS):
+    bytes_('map%d' % i, rle(m))
+asm.append('area_n = %d' % len(MAPS))
+asm.append('map_lo: .byte ' + ','.join('<map%d' % i for i in range(len(MAPS))))
+asm.append('map_hi: .byte ' + ','.join('>map%d' % i for i in range(len(MAPS))))
 # per tile-id tables (256 entries): solid flag and palette (default 3 = text/black)
 solid_id = [0] * 256
 pal_id = [3] * 256
@@ -421,12 +584,20 @@ for k, v in STRINGS.items():
 # cpu waypoints: per area: count, then (kind,x,y)
 cpu_off = {}
 cflat = []
-for a in (0, 1, 2):
+for a in range(len(MAPS)):
     cpu_off[a] = len(cflat)
     cflat.append(len(CPU[a]))
     for (k, x, y) in CPU[a]: cflat += [k, x, y]
 bytes_('cpu_data', cflat)
-asm.append('cpu0 = %d' % cpu_off[0]); asm.append('cpu1 = %d' % cpu_off[1]); asm.append('cpu2 = %d' % cpu_off[2])
+asm.append('cpu_base_lo: .byte ' + ','.join('<cpu_b%d' % a for a in range(len(MAPS))))
+asm.append('cpu_base_hi: .byte ' + ','.join('>cpu_b%d' % a for a in range(len(MAPS))))
+for a in range(len(MAPS)):
+    asm.append('cpu_b%d = %d' % (a, cpu_off[a]))
+# enemy type tables
+asm.append('et_spr: .byte ' + ','.join(str(ENEMY_SPR[t[0]]) for t in ENEMYTYPE))
+for i, nm in enumerate(('hp','atk','def','exp','gold')):
+    asm.append('et_%s: .byte ' % nm + ','.join(str(t[1+i]) for t in ENEMYTYPE))
+asm.append('et_n = %d' % len(ENEMYTYPE))
 # sprite tile id tables
 asm.append('nezha_tiles:')
 for fr in NEZHA: asm.append('  .byte ' + ','.join(str(t) for t in fr))
@@ -443,11 +614,17 @@ for nm, eq in (('grass','T_GRASS'), ('wT','T_WT'), ('wB','T_WB'), ('wL','T_WL'),
                ('wR','T_WR'), ('cloud','T_CLOUD'), ('star','T_STAR'), ('water','T_WATER'),
                ('pfloor','T_PFLOOR'), ('mountain','T_MOUNTAIN')):
     asm.append('%s = %d' % (eq, T_ID[nm]))
-# explicit hanzi tile table (4 per glyph: TL,TR,BL,BR), indexed by token-0x80
-asm.append('hanzi_tiles:')
-for ch in HORDER:
-    asm.append('  .byte ' + ','.join(str(t) for t in HANZI[ch]))
-asm.append('hanzi_n = %d' % len(HORDER))
+asm.append('FONTBASE = %d' % FONTBASE)
+asm.append('RES_TILE_BASE = %d' % RES_TILE_BASE)
+asm.append('font_n = %d' % len(GLYPHS))
+# streamed glyph bitmaps: 32 bytes each (16 rows x 2 bytes, MSB = leftmost pixel)
+asm.append('font_glyphs:')
+for ch in GLYPHS:
+    r = GLYPH_MONO[ch]
+    for i in range(0, 32, 16):
+        asm.append('  .byte ' + ','.join('$%02X' % v for v in r[i:i+16]))
+# resident UI glyph chars (token 0x80+i -> tile RES_TILE_BASE + i*4), reference only
+asm.append('res_glyphs = %d' % len(RCJK))
 # ascii tile ids (index by char for reference)
 asm.append('ascii_tiles:')
 asm.append('  .byte ' + ','.join(str(ASCII_ID[c]) for c in ASCII_ORDER))
@@ -455,4 +632,5 @@ asm.append('  .byte ' + ','.join(str(ASCII_ID[c]) for c in ASCII_ORDER))
 cm = ['.charmap %d, %d' % (ord(c), v) for c, v in ASCII_ID.items()]
 (BUILD / 'data.inc').write_text('\n'.join(asm) + '\n')
 (BUILD / 'charmap.inc').write_text('\n'.join(cm) + '\n')
-print('hanzi set (%d):' % len(HORDER), ''.join(HORDER))
+print('sprites %d  bg(base) %d  font window %d tiles (%d glyphs)  glyphs %d'
+      % (len(spr.tiles), FONTBASE, 256-FONTBASE, FONT_SLOTS, len(GLYPHS)))

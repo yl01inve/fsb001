@@ -9,9 +9,9 @@ let fails = 0;
 const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); if (!c) fails++; };
 const ST_TITLE = 0, ST_FIELD = 1, ST_DIALOG = 2, ST_MENU = 3, ST_BATTLE = 5, ST_CLEAR = 6, ST_OVER = 7;
 
-ok(rom.length === 16 + 32768 + 8192, `iNES size ${rom.length} = 16+32K+8K`);
+ok(rom.length === 16 + 32768, `iNES size ${rom.length} = 16+32K (CHR-RAM)`);
 ok(rom[0] === 0x4E && rom[1] === 0x45 && rom[2] === 0x53 && rom[3] === 0x1A, 'iNES magic "NES\\x1A"');
-ok(rom[4] === 2 && rom[5] === 1, 'PRG=2 (32K) CHR=1 (8K)');
+ok(rom[4] === 2 && rom[5] === 0, 'PRG=2 (32K), CHR=0 => 8K CHR-RAM (streamed)');
 ok((rom[6] >> 4) === 0 && (rom[7] >> 4) === 0, 'mapper 0 (NROM), no extra chips');
 ok((rom[6] & 1) === 0 && (rom[6] & 2) === 0, 'no battery / no trainer');
 
@@ -99,20 +99,23 @@ const started = () => { const e = booted(); e.tap('start'); e.run(20); return e;
   ok(sawBattle, `the CPU enters a battle (gstate=${e.get('gstate')})`);
 }
 
-// ---- the CPU auto-play clears level 1 ----
+// ---- the CPU auto-play clears the whole quest ----
 {
   const e = started();
   e.set('cpu', 1); e.set('cpidx', 0);
   const seen = new Set();
+  const bosses = new Set();
   let cleared = false, died = false;
-  for (let i = 0; i < 4000 && !cleared && !died; i++) {
+  for (let i = 0; i < 6000 && !cleared && !died; i++) {
     e.run(1);
     seen.add(e.get('gstate'));
+    if (e.get('gstate') === ST_BATTLE && [7, 8, 9].includes(e.get('btype'))) bosses.add(e.get('btype'));
     if (e.get('gstate') === ST_CLEAR) cleared = true;
     if (e.get('gstate') === ST_OVER) died = true;
   }
-  ok(cleared, `CPU auto-play clears level 1 (gstate=${e.get('gstate')}, area=${e.get('area')}, gold=${e.get('pgold')}, lv=${e.get('plv')})`);
+  ok(cleared, `CPU auto-play clears the whole quest (gstate=${e.get('gstate')}, area=${e.get('area')}, gold=${e.get('pgold')}, lv=${e.get('plv')})`);
   ok(seen.has(ST_BATTLE), 'a battle happened on the way');
+  ok(bosses.has(7) && bosses.has(8) && bosses.has(9), `all three bosses were fought (敖丙/石磯/紂王 = ${[...bosses].sort()})`);
   ok(e.get('plv') >= 2, `the hero levelled up defeating enemies (lv=${e.get('plv')})`);
 }
 

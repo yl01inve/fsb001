@@ -31,14 +31,19 @@ BS_DONE=5
 
 F_LIJING=1
 F_QUAN=2
+F_BOSS4=4
+F_BOSS6=8
 
 BT=2                 ; per-frame movement step (px)
 
 .segment "HEADER"
-  .byte $4E,$45,$53,$1A,2,1,0,0
+  ; iNES: PRG=2 (32K), CHR=0 (=> 8K CHR-RAM, streamed from PRG at runtime), mapper 0
+  .byte $4E,$45,$53,$1A,2,0,0,0
 
-.segment "CHARS"
-  .incbin "chr.bin"
+.segment "RODATA"
+  .align 256
+chr_base:
+  .incbin "chr.bin"          ; base CHR tiles, uploaded to CHR-RAM at boot
 
 .segment "ZEROPAGE"
 frame:      .res 1
@@ -99,6 +104,14 @@ mstart:     .res 1
 autotog:    .res 1
 wsx:        .res 1
 wsy:        .res 1
+gbase:      .res 1
+fn:         .res 1
+usrc:       .res 2
+utl:        .res 1
+udst:       .res 1
+uslot:      .res 1
+ugid:       .res 1
+ub:         .res 1
 
 .segment "BSS"
 nt:    .res 960
@@ -146,6 +159,7 @@ reset:
   sta ppumask_v
   jsr clear_oam
   jsr load_palettes
+  jsr load_chr
   lda #$A7
   sta rngs
   lda #0
@@ -250,6 +264,28 @@ load_palettes:
   bne :-
   rts
 
+; upload the base CHR tiles (8KB) from PRG into CHR-RAM ($0000-$1FFF)
+load_chr:
+  bit $2002
+  lda #$00
+  sta $2006
+  sta $2006
+  lda #<chr_base
+  sta ptr
+  lda #>chr_base
+  sta ptr+1
+  ldx #32                ; 32 pages of 256 bytes
+  ldy #0
+@pg:
+: lda (ptr),y
+  sta $2007
+  iny
+  bne :-
+  inc ptr+1
+  dex
+  bne @pg
+  rts
+
 pals:
   .byte $0F,$1A,$2A,$30, $0F,$07,$17,$30, $0F,$01,$11,$30, $0F,$00,$10,$30
   .byte $0F,$0F,$36,$16, $0F,$0A,$1A,$30, $0F,$07,$36,$30, $0F,$0C,$2C,$30
@@ -320,7 +356,52 @@ ndig:
   inc wco
   rts
 
-; print: sptr -> tokenised string, wco/wro = start
+; draw_glyph: X = base tile id -> draw 2x2 tiles at wco/wro, advance wco by 2
+draw_glyph:
+  stx gbase
+  lda gbase
+  jsr plot
+  inc wco
+  lda gbase
+  clc
+  adc #1
+  jsr plot
+  dec wco
+  inc wro
+  lda gbase
+  clc
+  adc #2
+  jsr plot
+  inc wco
+  lda gbase
+  clc
+  adc #3
+  jsr plot
+  dec wco
+  dec wro
+  lda wco
+  clc
+  adc #2
+  sta wco
+  rts
+
+; draw_text: sptr -> string blob. mode 0 = UI (resident glyphs), mode 1 = dialog
+; (glyph list streamed into the CHR window first). Both consume the mode byte.
+draw_text:
+  ldy #0
+  lda (sptr),y
+  inc sptr
+  bne :+
+  inc sptr+1
+: cmp #0
+  beq @render
+  jsr upload_font
+@render:
+  jsr print
+  rts
+
+; print: sptr -> token stream, wco/wro = start.  token<0x80 ascii tile,
+; 0x80-0xBF resident glyph, 0xC0-0xFF streamed window glyph, 0x0A newline.
 print:
   lda wco
   sta mstart
@@ -331,35 +412,32 @@ print:
   beq @done
   cmp #$0A
   beq @nl
+  cmp #$C0
+  bcs @stream
   cmp #$80
-  bcs @han
+  bcs @res
   jsr plot
   inc wco
   jmp @adv
-@han:
+@res:
   sec
   sbc #$80
   asl a
   asl a
-  tax
-  lda hanzi_tiles,x
-  jsr plot
-  inc wco
-  lda hanzi_tiles+1,x
-  jsr plot
-  dec wco
-  inc wro
-  lda hanzi_tiles+2,x
-  jsr plot
-  inc wco
-  lda hanzi_tiles+3,x
-  jsr plot
-  dec wco
-  dec wro
-  lda wco
   clc
-  adc #2
-  sta wco
+  adc #RES_TILE_BASE
+  tax
+  jsr draw_glyph
+  jmp @adv
+@stream:
+  sec
+  sbc #$C0
+  asl a
+  asl a
+  clc
+  adc #FONTBASE
+  tax
+  jsr draw_glyph
   jmp @adv
 @nl:
   inc wro
@@ -371,6 +449,134 @@ print:
   inc sptr+1
   jmp @loop
 @done:
+  rts
+
+; upload_font: sptr -> [n, gid...]; expand each mono 32B glyph into the window
+; (FONTBASE + slot*4, 2bpp both planes = mask) and advance sptr past the list.
+; Uses dedicated ZP scratch (never the tmp slots used for the battle message
+; pointer / cpu waypoints).
+upload_font:
+  lda #0
+  sta $2000
+  sta $2001
+: bit $2002
+  bpl :-
+  ldy #0
+  lda (sptr),y
+  sta fn
+  inc sptr
+  bne :+
+  inc sptr+1
+: lda #0
+  sta uslot
+@slot:
+  lda uslot
+  cmp fn
+  bne :+
+  jmp @restore
+: ldy uslot
+  lda (sptr),y
+  sta ugid
+  lda #0
+  sta usrc+1
+  lda ugid
+  sta usrc
+  asl usrc               ; usrc = gid*32
+  rol usrc+1
+  asl usrc
+  rol usrc+1
+  asl usrc
+  rol usrc+1
+  asl usrc
+  rol usrc+1
+  asl usrc
+  rol usrc+1
+  clc
+  lda usrc
+  adc #<font_glyphs
+  sta usrc
+  lda usrc+1
+  adc #>font_glyphs
+  sta usrc+1             ; usrc = font_glyphs + gid*32
+  lda uslot
+  asl a
+  asl a
+  clc
+  adc #FONTBASE
+  sta udst               ; dest base tile
+  lda #0
+  sta utl
+@tile:
+  lda udst
+  clc
+  adc utl
+  sta ub
+  lsr a
+  lsr a
+  lsr a
+  lsr a
+  clc
+  adc #$10              ; BG pattern table lives at $1000
+  sta $2006
+  lda ub
+  asl a
+  asl a
+  asl a
+  asl a
+  sta $2006
+  lda utl
+  lsr a
+  asl a
+  asl a
+  asl a
+  asl a
+  sta ub
+  lda utl
+  and #1
+  clc
+  adc ub
+  tay
+  ldx #8
+@row:                  ; plane 0 (8 rows)
+  lda (usrc),y
+  sta $2007
+  iny
+  iny
+  dex
+  bne @row
+  tya
+  sec
+  sbc #16              ; back to the first row of this quadrant
+  tay
+  ldx #8
+@row2:                 ; plane 1 (same 8 rows; mono -> identical)
+  lda (usrc),y
+  sta $2007
+  iny
+  iny
+  dex
+  bne @row2
+  inc utl
+  lda utl
+  cmp #4
+  bne @tile
+  inc uslot
+  jmp @slot
+@restore:
+  clc
+  lda sptr
+  adc fn
+  sta sptr
+  lda sptr+1
+  adc #0
+  sta sptr+1
+  lda ppuctrl_v
+  sta $2000
+  lda #0
+  sta $2005
+  sta $2005
+  lda ppumask_v
+  sta $2001
   rts
 
 ; ------------------------------------------------------------ blit
@@ -534,27 +740,44 @@ qpal:
   lda tile_pal_id,x
   rts
 
+; build_map_nt: expand the current area's RLE map ([tile,count]... , count 0 = end)
+; into the nametable shadow. ptr = source, ptr2 = dest (nt).
 build_map_nt:
   ldx area
   lda map_lo,x
   sta ptr
   lda map_hi,x
   sta ptr+1
+  lda #<nt
+  sta ptr2
+  lda #>nt
+  sta ptr2+1
+@next:
   ldy #0
-: lda (ptr),y
-  sta nt,y
-  iny
-  bne :-
+  lda (ptr),y         ; tile
+  sta tmp+8
+  inc ptr
+  bne :+
   inc ptr+1
-: lda (ptr),y
-  sta nt+256,y
-  iny
-  bne :-
+: lda (ptr),y         ; count (y stays 0)
+  sta tmp+9
+  inc ptr
+  bne :+
   inc ptr+1
-: lda (ptr),y
-  sta nt+512,y
-  iny
-  bne :-
+: lda tmp+9
+  beq @done
+@run:
+  dec tmp+9
+  lda tmp+8
+  ldy #0
+  sta (ptr2),y
+  inc ptr2
+  bne :+
+  inc ptr2+1
+: lda tmp+9
+  bne @run
+  jmp @next
+@done:
   rts
 
 build_attr:
@@ -690,8 +913,7 @@ load_area:
   jsr blit_full
   rts
 
-map_lo: .byte <map0,<map1,<map2
-map_hi: .byte >map0,>map1,>map2
+
 
 ; ------------------------------------------------------------ status bar
 draw_status_static:
@@ -715,7 +937,7 @@ draw_status_static:
   sta sptr
   lda #>str_lbl_hp
   sta sptr+1
-  jsr print
+  jsr draw_text
   lda #25
   sta wro
   lda #8
@@ -724,7 +946,7 @@ draw_status_static:
   sta sptr
   lda #>str_lbl_mp
   sta sptr+1
-  jsr print
+  jsr draw_text
   lda #26
   sta wro
   lda #1
@@ -733,7 +955,7 @@ draw_status_static:
   sta sptr
   lda #>str_lbl_lv
   sta sptr+1
-  jsr print
+  jsr draw_text
   lda #26
   sta wro
   lda #8
@@ -742,25 +964,9 @@ draw_status_static:
   sta sptr
   lda #>str_lbl_g
   sta sptr+1
-  jsr print
-  jsr draw_area_name
+  jsr draw_text
   rts
 
-draw_area_name:
-  lda #27
-  sta wro
-  lda #1
-  sta wco
-  ldx area
-  lda area_lo,x
-  sta sptr
-  lda area_hi,x
-  sta sptr+1
-  jsr print
-  rts
-
-area_lo: .byte <str_area0,<str_area1,<str_area2
-area_hi: .byte >str_area0,>str_area1,>str_area2
 
 update_status:
   lda #25
@@ -982,26 +1188,16 @@ build_title:
   lda wco
   cmp #29
   bcc :-
-  ; title1 封神榜 (3 hanzi -> 6 cols) centered col 13 row 6
+  ; 封神榜 / 伏魔三太子 as ONE streamed string (a single window load)
   lda #6
   sta wro
-  lda #13
+  lda #12
   sta wco
-  lda #<str_title1
+  lda #<str_title_banner
   sta sptr
-  lda #>str_title1
+  lda #>str_title_banner
   sta sptr+1
-  jsr print
-  ; title2 伏魔三太子 row 9
-  lda #9
-  sta wro
-  lda #11
-  sta wco
-  lda #<str_title2
-  sta sptr
-  lda #>str_title2
-  sta sptr+1
-  jsr print
+  jsr draw_text
   ; attributes all palette3 (text) - just zero
   ldx #0
   lda #0
@@ -1056,11 +1252,11 @@ recalc_stats:
   lda hero_def,x
   sta pdefn
   rts
-hero_atk: .byte 9,12,15
-hero_def: .byte 4,6,8
-hero_hpmax: .byte 30,40,52
-hero_mpmax: .byte 12,18,24
-lvl_exp: .byte 16,40,255
+hero_atk: .byte 9,12,15,18,22,26
+hero_def: .byte 4,6,8,10,12,14
+hero_hpmax: .byte 30,40,52,66,82,100
+hero_mpmax: .byte 12,18,24,32,40,48
+lvl_exp: .byte 16,40,80,140,220,255
 
 draw_auto:
   lda #1
@@ -1086,7 +1282,7 @@ draw_auto:
   sta sptr
   lda #>str_auto
   sta sptr+1
-  jsr print
+  jsr draw_text
 @done:
   lda #1
   sta wco
@@ -1299,17 +1495,43 @@ check_warp:
   bcs :+
   jmp @next
 :
-  ; gate requires F_LIJING when area 0
+  ; gate lock: area0 needs 李靖 talked to; bosses' rooms need their boss beaten
   lda area
-  bne @go
+  cmp #0
+  beq @g0
+  cmp #4
+  beq @g4
+  cmp #6
+  beq @g6
+  jmp @go
+@g0:
   lda flags
   and #F_LIJING
   bne @go
-  ; blocked: show hint then push back
   lda #<str_npc_lijing
   sta sptr
   lda #>str_npc_lijing
   sta sptr+1
+  jmp @block
+@g4:
+  lda flags
+  and #F_BOSS4
+  bne @go
+  lda #<str_gate
+  sta sptr
+  lda #>str_gate
+  sta sptr+1
+  jmp @block
+@g6:
+  lda flags
+  and #F_BOSS6
+  bne @go
+  lda #<str_gate
+  sta sptr
+  lda #>str_gate
+  sta sptr+1
+@block:
+  ; blocked: show hint then push back
   lda #0
   sta dset
   lda #0
@@ -1405,8 +1627,10 @@ do_action:
   ; talk
   tax
   lda np_k,x
-  cmp #0
-  bne @sage
+  cmp #1
+  beq @sage
+  cmp #2
+  beq @vill
   lda #<str_npc_lijing
   sta sptr
   lda #>str_npc_lijing
@@ -1420,6 +1644,14 @@ do_action:
   lda #>str_npc_sage
   sta sptr+1
   lda #F_QUAN
+  sta dset
+  jmp @open
+@vill:
+  lda #<str_npc_villager
+  sta sptr
+  lda #>str_npc_villager
+  sta sptr+1
+  lda #0
   sta dset
 @open:
   lda #0
@@ -1471,7 +1703,7 @@ open_dialog:
   sta wro
   lda #2
   sta wco
-  jsr print
+  jsr draw_text
   jsr blit_window
   jsr sound_noop
   rts
@@ -1498,60 +1730,8 @@ st_dialog:
   rts
 
 clear_window_restore:
-  ; re-copy rows 18..22 cols 1..30 from current map into nt
-  ldx area
-  lda map_lo,x
-  sta ptr
-  lda map_hi,x
-  sta ptr+1
-  lda #18
-  sta wro
-@row:
-  lda #1
-  sta wco
-@col:
-  ; nt idx = wro*32+wco
-  lda wro
-  lsr a
-  lsr a
-  lsr a
-  sta ptr2+1
-  lda wro
-  asl a
-  asl a
-  asl a
-  asl a
-  asl a
-  sta ptr2
-  clc
-  lda ptr2
-  adc wco
-  sta ptr2
-  lda ptr2+1
-  adc #0
-  sta ptr2+1
-  ; tile = map[ptr2]
-  ldy #0
-  ; map index == nt index (both 32-row). read map at ptr + idx
-  clc
-  lda ptr
-  adc ptr2
-  sta tmp+0
-  lda ptr+1
-  adc ptr2+1
-  sta tmp+1
-  ldy #0
-  lda (tmp),y
-  ; plot
-  jsr plot
-  inc wco
-  lda wco
-  cmp #31
-  bcc @col
-  inc wro
-  lda wro
-  cmp #23
-  bcc @row
+  ; re-expand the current map and rebuild attributes (map is RLE in ROM)
+  jsr build_map_nt
   jsr build_attr
   rts
 
@@ -1584,7 +1764,7 @@ draw_menu:
   sta sptr
   lda menu_hi,x
   sta sptr+1
-  jsr print
+  jsr draw_text
   ldx tmp+7
   inx
   jmp @l
@@ -1711,32 +1891,19 @@ enter_battle:
 battle_setup:
   ; index for stats: 0,1,2 normal, 3 boss
   ldx btype
-  cpx #9
-  bne :+
-  ldx #3
-: stx tmp+7
-  lda btype
-  cmp #9
-  bne :+
-  ; boss message
-: lda est_hp,x
+  stx tmp+7
+  lda et_hp,x
   sta behp
   sta behpmax
-  lda est_atk,x
+  lda et_atk,x
   sta beatk
-  lda est_def,x
+  lda et_def,x
   sta bedef
-  lda est_exp,x
+  lda et_exp,x
   sta bexp
-  lda est_gold,x
+  lda et_gold,x
   sta bgold
   rts
-
-est_hp:   .byte 10,16,24,50
-est_atk:  .byte 6,8,9,12
-est_def:  .byte 2,3,4,5
-est_exp:  .byte 6,10,16,0
-est_gold: .byte 3,6,10,0
 
 build_battle_nt:
   ; black backdrop (Dragon-Quest style) - distinct from the blue sea/palace
@@ -1765,6 +1932,9 @@ build_battle_nt:
   bne @atf
   jsr draw_status_static
   jsr update_status
+  lda #0
+  sta tmp+10             ; clear any pending battle message pointer
+  sta tmp+11
   jsr draw_battle_window
   rts
 
@@ -1800,7 +1970,7 @@ draw_battle_window:
   sta sptr
   lda bat_hi,x
   sta sptr+1
-  jsr print
+  jsr draw_text
   ldx tmp+7
   inx
   jmp @cm
@@ -1836,7 +2006,7 @@ draw_msg_line:
   sta sptr
   lda tmp+11
   sta sptr+1
-  jsr print
+  jsr draw_text
 @none:
   rts
 
@@ -2198,10 +2368,21 @@ bt_win:
   dec btimer
   bne @ret
   lda btype
+  cmp #7
+  bne :+
+  lda flags
+  ora #F_BOSS4
+  sta flags
+: lda btype
+  cmp #8
+  bne :+
+  lda flags
+  ora #F_BOSS6
+  sta flags
+: lda btype
   cmp #9
   beq @cleared
   ; return to field
-  inc cpidx
   lda #ST_FIELD
   sta gstate
   lda #1
@@ -2250,7 +2431,7 @@ load_area_soft:
 
 level_check:
   lda plv
-  cmp #3
+  cmp #6
   bcs @done
   lda pexp
   cmp pnexp
@@ -2337,26 +2518,16 @@ build_clear_nt:
   lda wco
   cmp #21
   bcc :-
-  ; 過關 centered row 9 (2 hanzi -> 4 cols) col 14
+  ; 過關 / 哪吒除妖 as ONE streamed string (a single window load)
   lda #9
-  sta wro
-  lda #14
-  sta wco
-  lda #<str_cleared1
-  sta sptr
-  lda #>str_cleared1
-  sta sptr+1
-  jsr print
-  ; 哪吒除妖 subtitle row 13
-  lda #13
   sta wro
   lda #12
   sta wco
-  lda #<str_clear_sub
+  lda #<str_clear_banner
   sta sptr
-  lda #>str_clear_sub
+  lda #>str_clear_banner
   sta sptr+1
-  jsr print
+  jsr draw_text
   rts
 
 st_clear:
@@ -2410,7 +2581,7 @@ build_over_nt:
   sta sptr
   lda #>str_bs_dead
   sta sptr+1
-  jsr print
+  jsr draw_text
   rts
 
 st_over:
@@ -2623,7 +2794,9 @@ put_enemy_oam:
   beq @next
   stx tmp+7
   lda en_t,x
-  cmp #9
+  tax
+  lda et_spr,x
+  cmp #3
   beq @boss
   jsr enemy_tiles_ptr
   lda frame
@@ -2735,9 +2908,9 @@ put_boss_oam:
   rts
 
 put_battle_enemy_oam:
-  ldx #0
-  lda btype
-  cmp #9
+  ldx btype
+  lda et_spr,x
+  cmp #3
   beq @boss
   jsr enemy_tiles_ptr
   lda #120
@@ -2866,8 +3039,15 @@ cpu_field:
   bne @arrive
   jsr cpu_talk
 @arrive:
+  lda cpidx
+  clc
+  adc #1
+  cmp tmp+5
+  bcs @keep            ; last waypoint: keep pushing into the gate
   inc cpidx
   rts
+@keep:
+  jmp @move
 @move:
   ; choose axis
   lda px
@@ -2905,8 +3085,7 @@ cpu_base:
   lda cpu_base_hi,x
   sta ptr2+1
   rts
-cpu_base_lo: .byte <cpu0, <cpu1, <cpu2
-cpu_base_hi: .byte >cpu0, >cpu1, >cpu2
+
 
 cpu_talk:
   ; find nearest npc and open its dialog
