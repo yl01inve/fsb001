@@ -1,0 +1,8 @@
+**PASS**
+
+- Sequence reads correctly: town field → NPC dialog (cell 2, black text box) → town → coast (green/brown top + blue sea, green enemies standing on field) → battle frames (black, white command text 攻擊/法術/仙丹/逃走, green 16x16 enemy) → coast → blue 龍宮 palace (white framed columns) → 蟹將 battle amid palace → palace → cyan 24x24 敖丙 boss → repeated boss battle frames → CLEAR.
+- Field/battle alternation matches the DQ-style mechanic; palace→battle→palace→boss order matches the stated CPU route.
+- No broken frames: cells 10/13 show battle HUD text + enemy sprite (valid battle init frames, not corruption). Trailing black cells after CLEAR are empty grid padding, not sampled frames.
+- Run ends on the 過關/通關 clear banner (marked CLEAR).
+
+Verdict: CPU auto-play clears level 1; every sampled cell is a valid game frame. **PASS**

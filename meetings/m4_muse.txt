@@ -1,0 +1,9 @@
+Re-review fsb001 2nd pass - 9 shots:
+
+1. **Palace 東海龍宮:** YES - now all-blue. Blue dotted checker floor vs white framed columns readable as underwater. No longer flat grey. Good for NROM.
+
+2. **Boss 敖丙:** YES - Shot 5=small 16x16 green 蝦兵/蟹將 vs Shot 6=large 24x24 cyan dragon-prince. Color + size distinct. Old crab-mislabel fixed.
+
+3. **Remaining blocking:** NONE. No blank/garbled, no scroll/window corruption (dialog 4/menu 9 clean cut), no Hanzi overlap (battle 5/6 and menu 9 now clean 2x2 攻擊/法術/仙丹/逃走, 對話/法術/調查/狀態), Hanzi legible, palettes correct, Gold HUD=000 fixed, no stray sprites on clear.
+
+4. **Verdict: PASS** - All first-pass blockers resolved, readable and completable; `make test` 27/27 confirmed.

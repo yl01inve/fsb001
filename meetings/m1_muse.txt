@@ -1,0 +1,15 @@
+NROM demake spec fsb001 - 32KB PRG / 8KB CHR / NROM-0 only:
+
+- Layout: 256x240; top status bar 256x16 (HP/MP/LV/金+location), playfield 15x13 metas (16px, scroll 32x32 map), dialogue 24x4 overlay bottom; battle reuses playfield area with arena BG.
+- Controls: D-pad 4-dir tile-step (6f cooldown), A=確認/對話/調查, B=取消, START=指令 menu, SELECT=Auto-play toggle; collision on 1-bit map.
+- Menu: START opens 2x2 指令 [對話/法術/道具/狀態]; 法術:火尖槍4MP/治癒術3MP, 道具≤4 (仙丹+20HP), 狀態 shows LV/HP/MP/ATK/DEF/EXP.
+- Hero: Nezha 16x16 4-dir; LV1 HP30 MP10 ATK8 DEF6 -> LV3 HP48 MP18 ATK14 DEF10; XP 20/40 curve; death respawn at 殷夫人 home 50%HP, half Gold, keep flags; heal talk at home.
+- Encounters: 陳塘關 safe; 東海/龍宮 random every 32±16 steps: 蝦兵HP12 70%, 蟹將HP18 25%, 夜叉HP30 5%; + fixed trigger on 敖丙 throne, no flee on boss.
+- Battle: turn-based hero first; 攻擊/法術/道具/逃走; dmg=max(1,ATK*2-DEF+1d4-2); 火尖槍18 dmg, 治癒+15HP; WIN +8/12/20XP+金, wipe mechanic as above.
+- L1 flow: spawn 陳塘關 centre -> talk 李靖(11,6) get flag K1+試煉許可 -> talk 殷夫人 heal tip -> south warp to 東海.
+- L1 cont: 東海 east warp to 龍宮 -> defeat 夜叉 guard door -> throne vs 龍王三太子敖丙 HP60 ATK10 DEF4 (one heal <20HP) -> WIN triggers LEVEL CLEARED overlay+jingle+loop.
+- CHR 8KB=512 tiles (256 BG+256 SP): BG 160 terrain/town+palace, 40 UI/borders, 56 font (28 Hanzi x2 stacked 12x12 + 28 ASCII/num/arrow); SP 128 Nezha 4dir3f + 64 enemies 16x16 + 32 VFX; curated ~80 unique glyphs for Ch1 only.
+- Chinese CHR budget: all dialogue authored to 65 Hanzi whitelist (+A-Z0-9); build script fails if out-of-set; no full BIG5, Hanzi as 2-tile tall pseudo-16px.
+- Auto-play: A* tile path to next flag target, A-spam talk, battle AI heal if HP<40% and MP else 火尖槍/攻擊; clears Ch1 in <3min from boot unattended.
+- Risk1 PRG 32KB overflow: 3 maps+battle+text engine >32KB; mitigate RLE maps+1-bit collision, stripped 2A03 music (duty+triangle only), 4-line text buffer.
+- Risk2 CHR/font vs map fidelity: Hanzi illegible / tile starvation; mitigate pre-validate glyph set, reuse palette swaps for 蝦兵/蟹將, lock metas to 160.

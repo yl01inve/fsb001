@@ -1,0 +1,7 @@
+PASS - Every sampled cell to CLEAR is valid:
+
+1. Coherent town/dialog->coast/coast-battle->blue palace->palace/battle->cyan boss alternation, as described. No off-genre cell.
+2. No blank/garbled/scroll-broken frame in the sequence - black = valid battle backdrop, blue = valid palace.
+3. Ends on 過關 CLEAR banner at row6 col3; empty padding after is not part of run.
+
+Clear acknowledged.

@@ -1,0 +1,29 @@
+**1. Screen-by-screen read**
+- **title**: OK. 封神榜 / 伏魔三太子 both render; subtitle is dark grey on black (low contrast), no PUSH START prompt.
+- **town 陳塘關**: OK. Path, houses, NPCs, hero, status bar all read; area tag 陳塘關 clean.
+- **coast 東海之濱**: Mostly OK (grass/beach/sea bands read), but there's a solid-black vertical gap in the beach row at the right edge — looks like a missing/placeholder tile.
+- **dialog**: Text 「哪吒除妖！」 clean; window is a bare hairline, no frame.
+- **battle**: Reads as DQ-style first-person (enemy only — correct choice). Menu 攻擊/法術/仙丹/逃跑 legible. No battle-start message or enemy name.
+- **palace 東海龍宮**: Pillar hall reads fine; the area tag does **not** parse — I read something like 「能高閣」.
+- **boss 敖丙**: Shows 勝 while the command menu is still open and the enemy sprite is still on screen.
+- **clear**: OK, 過關 centered.
+- **menu**: OK, 對話/法術/調查/狀態 + cursor legible.
+
+**2. Legibility**
+All headings, menus, and dialog are legible. Nothing is outright broken; the mushiest glyphs are 龍/宮 in the palace area tag (dense strokes at this size) — if that tag really renders 能高閣， those three are wrong glyphs, not a font-legibility issue. 氣 in the status bar renders fine.
+
+**3. Flow coherence**
+Yes. town (green/brown) → coast (beach + sea) → palace (dark pillared hall) → boss → 過關 is a clear palette/scene progression, and the blue sea battle background fits the underwater leg. Coherent.
+
+**4. Defects**
+1. **coast**: solid-black 1-tile gap in beach row, right edge (missing tile, or the 龍宮 entrance needs art).
+2. **all HUD screens**: stat row 2 reads "MP030" while row 1 shows 氣012 — duplicated/mislabeled stat (MP should be 12); HUD never shows Lv or 仙丹 count either.
+3. **palace**: area tag garbled — reads 「能高閣」， should be 東海龍宮/龍宮； check string or font index.
+4. **boss**: 勝 message overlaps the still-open command menu; enemy sprite not cleared on victory.
+5. **boss**: 敖丙's battle sprite is the same small green blob as 蝦兵/蟹將 (battle vs boss) — no visual boss distinction.
+6. **battle**: no battle-start message/enemy name; screen jumps straight to the command menu.
+7. **dialog/battle/menu**: windows are a single 1px hairline, no frame — reads unfinished.
+8. **title**: subtitle 伏魔三太子 near-invisible grey-on-black; no START prompt.
+
+**5. Verdict**
+**PASS** — no blocking defect: no blank/garbled screens, all core text legible, and the full town→coast→palace→boss→clear loop reads and completes; the 8 items above are polish (HUD label, palace tag, boss identity, window chrome), not blockers.

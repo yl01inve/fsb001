@@ -1,0 +1,16 @@
+**fsb001 — 《封神榜》第一章「東海鬧龍宮」NROM demake 設計書**
+
+1. **Platform**: NROM-256 (32K PRG + 8K CHR, mapper 0, no WRAM), ca65; 8-bit seeded LFSR RNG advanced once per frame → fully deterministic in jsnes; acceptance test = CPU autoplay reaches LEVEL CLEARED headlessly, no human playtest.
+2. **Field screen**: 32×30 tile map full-screen; top 2 rows = HUD strip (等級/HP/法力/銀兩， DQ-style red window); bottom 5 rows = pull-up dialogue/menu window.
+3. **Battle screen**: first-person enemy view (16×16, boss 32×32 metasprite) upper area; enemy HP in corner window; bottom command window 攻擊/法術/道具/逃走.
+4. **Controls**: D-pad move + cursor; A = confirm/talk/調查 (facing tile), B = cancel; START = menu 對話/法術/調查/狀態； SELECT toggles CPU AUTO flag shown in HUD.
+5. **Hero 哪吒**： Lv1 HP28/MP6/ATK8/DEF5; Lv2 @20exp (HP36/ATK11), Lv3 @50exp (HP48/MP12/DEF7); 法術 乾坤圈 = 12+2×Lv ±3 dmg; item 仙丹 heal 20 (start with 2).
+6. **Battles**: coast/palace step-encounters ~1/8; pool 蝦兵 HP10·exp8 / 蟹將 HP14·exp10 / 夜叉 HP18·exp14; player-first turns, dmg = ATK−DEF/2±2; flee 50% (never vs boss); death → restart at 陳塘關， half gold.
+7. **Flow 1/3 — 陳塘關** (one screen): spawn in Nezha's room → throne hall, A on 李靖 → quest text, east gate guard steps aside; A on 太乙真人 at the well → receives 乾坤圈， 法術 unlocked.
+8. **Flow 2/3 — 東海海岸** (one screen): east gate exit; one scripted tutorial 夜叉 fight (guaranteed win); 2–3 random fights reach Lv2; 調查 on the north-shore whirlpool → descend into 龍宮.
+9. **Flow 3/3 — 龍宮** (one screen): one fixed 蟹將； 珍珠泉 tile = full HP/MP restore; throne → Ao Bing dialogue (「哪吒！吃我一戟！」) → boss 敖丙 HP45/ATK13/DEF6, 逃走 disabled; victory jingle + 「第一章 完 — LEVEL CLEARED」 screen.
+10. **CHR-BG budget (256)**: 150 hand-pixeled 8×8 hanzi (locked Level-1 script; build fails if unique-glyph count exceeds table) + 44 shared map tiles (town/coast/palace) + 30 HUD/window-frame/digits/punctuation + 32 spare.
+11. **CHR-Sprite budget (256)**: Nezha 3-dir×2-frame 16×16 = 24; 4 town NPCs = 16; 3 enemies = 12; 敖丙 32×32 = 16; ~20 battle FX; remainder spare. Text is BG-only, 1 byte/glyph ID.
+12. **CPU autoplay**: compiled per-frame input log injected below the joypad read (real pad ignored while AUTO); checkpoint asserts (map ID, story flags, HP>0) — any assert failure = verification failure, logged to jsnes demo console.
+13. **Risk 1 — 8×8 hanzi legibility + script creep**: dense glyphs are marginal and any dialogue edit can blow the 150-glyph budget → mitigation: script frozen at this spec, per-character stroke priority for frequent hanzi, hard build-time counter.
+14. **Risk 2 — RNG vs autoplay**: encounter luck or bad boss rolls could diverge or wipe → mitigation: single seed at reset (no mid-frame entropy), boss tuned so worst-case minimum rolls still win (~38 dmg taken vs 48 HP at Lv3), checkpoints catch divergence immediately.

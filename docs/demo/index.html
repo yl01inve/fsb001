@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="zh-Hant"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>FSB001 — 封神榜 伏魔三太子（NROM 復刻）網頁模擬器</title>
+<style>
+body{margin:0;background:#111;color:#ddd;font:14px/1.6 system-ui,sans-serif;text-align:center}
+#wrap{position:relative;width:min(96vw,768px);margin:auto}
+canvas{width:100%;aspect-ratio:256/240;image-rendering:pixelated;background:#000;display:block}
+#msg{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;background:#000;color:#fc6;font:16px/1.5 system-ui,sans-serif;text-align:center;padding:1em}
+button{font:inherit;margin:3px;padding:8px 14px;background:#333;color:#eee;border:1px solid #666;border-radius:6px;touch-action:none;user-select:none}
+#touch{display:none;justify-content:space-between;max-width:768px;margin:auto;padding:0 8px}@media(pointer:coarse){#touch{display:flex}}
+#touch button{width:56px;height:56px;padding:0}
+.grid{display:grid;grid-template-columns:repeat(2,34px);gap:2px;justify-content:center;margin:auto}
+</style>
+<h2>FSB001 <small>封神榜 伏魔三太子 — 哪吒除妖 — NROM / Mapper 0</small></h2>
+<div><button id="auto">自動遊玩（CPU）</button><button id="start">開始／暫停</button><button id="full">全螢幕</button><button id="snd">聲音：關</button></div>
+<div id="wrap"><canvas id="c" width="256" height="240"></canvas><div id="msg">載入中…（首次載入 jsnes 與 ROM）</div></div>
+<div id="touch">
+  <div><button data-k="up">↑</button><div class="grid"><button data-k="left">←</button><button data-k="right">→</button></div><button data-k="down">↓</button></div>
+  <div><button data-k="b">B</button><br><button data-k="a">A</button><br><button data-k="start">START</button></div>
+</div>
+<p>鍵盤：<b>↑ ↓ ← →／W A S D＝走動</b>，<b>A／K＝交談・調查・確定</b>，<b>B／J＝取消</b>，Enter＝START（選單），Shift＝SELECT（切換 CPU　自動遊玩）　　支援手把　　<a href="fsb001.nes" style="color:#fc6">下載 .nes</a></p>
+<p>俯視角單螢幕角色扮演：<b>陳塘關</b>（找太乙真人問路、請開南門）→ <b>東海之濱</b>（蝦兵蟹將、夜叉）→ <b>東海龍宮</b>（龍太子 敖丙）。指令式戰鬥（攻擊／法術乾坤圈／仙丹／逃走），打倒敖丙即 <b>過關</b>。</p>
+<p><b>CPU 自動遊玩</b>：載入後自動開始，CPU 會自己走路、找 NPC 對話、開南門、逐一擊敗妖兵並打倒敖丙，全程抵達「過關」。也可按 <b>SELECT</b>／「自動遊玩（CPU）」按鈕切換。</p>
+<p><small>Copyright © 2026 fsb001 專案（deepseek + glm + muse 三方協作）　授權：GPL-3.0（須保留署名，見 NOTICE）　模擬器核心 <a href="jsnes-LICENSE.txt" style="color:#fc6">jsnes（Apache-2.0）</a></small></p>
+<script src="jsnes.min.js"></script>
+<script>
+const ctx = document.getElementById('c').getContext('2d'), img = ctx.createImageData(256, 240), px = new Uint32Array(img.data.buffer);
+let audio = null, muted = true; const ring = new Float32Array(16384); let wr = 0, rd = 0;
+const nes = new jsnes.NES({
+  onFrame: f => { for (let i = 0; i < 61440; i++) px[i] = 0xff000000 | f[i]; },
+  onAudioSample: (l, r) => { if (audio) { ring[wr] = (l + r) / 2; wr = (wr + 1) & 16383; } },
+  sampleRate: 44100 });
+const B = { a: 0, b: 1, select: 2, start: 3, up: 4, down: 5, left: 6, right: 7 };
+const keys = { Enter: 'start', KeyJ: 'b', KeyK: 'a', KeyB: 'b', Space: 'a',
+  ArrowUp: 'up', ArrowDown: 'down', ArrowLeft: 'left', ArrowRight: 'right',
+  KeyW: 'up', KeyS: 'down', KeyA: 'left', KeyD: 'right',
+  ShiftLeft: 'select', ShiftRight: 'select' };
+const set = (p, k, on) => on ? nes.buttonDown(p, B[k]) : nes.buttonUp(p, B[k]);
+for (const ev of ['keydown', 'keyup']) addEventListener(ev, e => { const k = keys[e.code]; if (k) { e.preventDefault(); set(1, k, ev === 'keydown'); } });
+for (const b of document.querySelectorAll('[data-k]')) {
+  b.onpointerdown = e => { b.releasePointerCapture?.(e.pointerId); set(1, b.dataset.k, true); };
+  b.onpointerup = b.onpointerleave = b.onpointercancel = () => set(1, b.dataset.k, false);
+}
+const padState = [{}];
+function gamepads() {
+  [...(navigator.getGamepads?.() || [])].filter(Boolean).slice(0, 1).forEach((g, i) => {
+    const d = n => !!g.buttons[n]?.pressed;
+    const now = { a: d(1), b: d(0), select: d(8), start: d(9), up: d(12) || g.axes[1] < -.5, down: d(13) || g.axes[1] > .5, left: d(14) || g.axes[0] < -.5, right: d(15) || g.axes[0] > .5 };
+    for (const k in now) if (now[k] !== !!padState[i][k]) set(i + 1, k, now[k]);
+    padState[i] = now;
+  });
+}
+let rom = null, ready = false;
+function step(n) { for (let i = 0; i < n; i++) nes.frame(); }
+function tap(k) { set(1, k, true); step(4); set(1, k, false); step(4); }
+function ensureAudio() {
+  if (audio) return;
+  audio = new AudioContext({ sampleRate: 44100 });
+  const node = audio.createScriptProcessor(1024, 0, 1);
+  node.onaudioprocess = ev => { const o = ev.outputBuffer.getChannelData(0);
+    if (((wr - rd) & 16383) > 6000) rd = (wr - 2048) & 16383;
+    for (let i = 0; i < o.length; i++) { if (rd !== wr) { o[i] = ring[rd]; rd = (rd + 1) & 16383; } else o[i] = 0; } };
+  node.connect(audio.destination);
+  muted = false;
+  document.getElementById('snd').textContent = '聲音：開';
+}
+document.getElementById('start').onclick = e => { ensureAudio(); tap('start'); e.target.blur(); };
+let autoWanted = true;
+document.getElementById('auto').onclick = e => { ensureAudio(); autoWanted = false; tap('select'); e.target.blur(); };
+// 0x3D is the engine's `cpu` flag; keep CPU auto-play on while wanted.
+setInterval(() => { if (ready && autoWanted && !nes.cpu.mem[0x3D]) tap('select'); }, 1500);
+document.getElementById('full').onclick = () => document.getElementById('c').requestFullscreen?.();
+document.getElementById('snd').onclick = e => {
+  ensureAudio(); muted = !muted; muted ? audio.suspend() : audio.resume();
+  e.target.textContent = '聲音：' + (muted ? '關' : '開'); e.target.blur();
+};
+let last = performance.now(), acc = 0; const FRAME = 1000 / 60.0988;
+function loop(t) {
+  acc = Math.min(acc + t - last, 100); last = t; gamepads();
+  while (acc >= FRAME) { if (ready) nes.frame(); acc -= FRAME; }
+  ctx.putImageData(img, 0, 0); requestAnimationFrame(loop);
+}
+const msg = document.getElementById('msg');
+fetch('fsb001.nes', { cache: 'no-cache' }).then(r => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.arrayBuffer(); }).then(buf => {
+  rom = Array.from(new Uint8Array(buf), c => String.fromCharCode(c)).join(''); nes.loadROM(rom); ready = true;
+  msg.style.display = 'none'; requestAnimationFrame(loop);
+  setTimeout(() => tap('start'), 600);    // begin the game
+  setTimeout(() => tap('select'), 1600);  // enable CPU auto-play
+}).catch(err => { msg.textContent = '載入失敗：' + err.message + '（請重新整理）'; });
+</script></html>

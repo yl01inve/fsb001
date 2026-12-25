@@ -1,0 +1,14 @@
+**1. Palace readability — YES.** Blue dither checkerboard floor + blue brick base wall + framed column/bubble tiles + cyan water palette reads clearly as 海底龍宮， reinforced by the 龍宮 location tag and 敖丙/蝦兵 occupants. Nit (non-blocking): the scattered white square outlines read ambiguously as pits; a wave-sparkle or bubble tile on a few of them would sell "underwater" harder.
+
+**2. Boss distinctness — YES.** 敖丙 is 24x24, cyan/teal with white face detail, vs. the 16x16 flat-green 蝦兵/蟹將. Size, palette and silhouette all separate; no mistaking him for a mob. Consistent with the CPU-autoplay clear (勝 shown in the boss shot).
+
+**3. Remaining blocking defects — NONE.**
+- 2x2 command grid (攻擊/法術/仙丹/逃走 and 對話/法術/調查/狀態)： no overlap, cursor clear.
+- 金 000 confirmed in town/coast HUD.
+- Dialog/menu/battle windows: corruption gone, borders clean.
+- Title/clear screens: clean, star row + 過關 + 哪吒除妖 all legible.
+- No blank/garbled screens, no wrong palettes (green town / blue sea / blue palace all coherent).
+
+Non-blocking nits: (a) 8x8 HUD label glyphs are crude approximations — numbers, 金， and location names (陳塘關/東海濱/龍宮) are legible, but verify the HP/MP/EXP labels are the intended characters; (b) small black bar on the east edge of the coast map — confirm it's an intentional entrance marker, not sprite garbage; (c) town dialog reuses the 哪吒除妖 line — content nit only.
+
+**4. Verdict: PASS** — all first-pass blockers (boss mislabel, command overlap, window corruption, gold=16, clear-screen artifacts) are verifiably fixed; remaining issues are cosmetic polish, not ship-blockers.

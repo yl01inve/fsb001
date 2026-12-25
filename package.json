@@ -1,0 +1,8 @@
+{
+  "name": "fsb001",
+  "version": "1.0.0",
+  "description": "fsb001 - 封神榜 伏魔三太子 NROM demake (mapper 0)",
+  "private": true,
+  "scripts": { "test": "node tools/test.js" },
+  "devDependencies": { "jsnes": "3.1.0" }
+}

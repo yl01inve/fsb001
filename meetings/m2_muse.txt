@@ -1,0 +1,28 @@
+As glm/muse - visual QA only, ignoring `make test` PASS claim:
+
+**1. Screen readability:**
+* title: readable but empty - black + text only, no art
+* town 陳塘關: readable map, HUD garbled
+* coast 東海之濱: readable
+* dialog: readable, opaque bar covers map
+* battle: readable but minimal/placeholder
+* palace 東海龍宮: **GARBLED** - grey void + repeating white `H` placeholders, no palace
+* boss 敖丙: **WRONG** - duplicate of battle, no boss sprite
+* clear 過關: blank black + 2 small chars
+* menu: readable
+
+**2. Chinese legibility:** 8x8 font for double-width chars = broken strokes. `氣` -> `气` clipped, `關` bottom cutoff to `関` in town/coast, `龍/宮/過` blurred/missing strokes, HUD `命/體` rendered as `众/余/金` unreadable.
+
+**3. Flow coherence:** NO. town->coast OK, coast->palace->boss breaks. Palace is debug grey grid, not palace. Boss uses same blue dither+green slime as random battle. No visual progression/transition to 龍宮 or 敖丙 dragon form.
+
+**4. Concrete DEFECTS:**
+1. palace - placeholder tileset: flat grey + uniform white pillar grid, wrong palette, no walls/throne
+2. palace - player misplaced at bottom-left edge, overlapping border, outside playfield
+3. boss - no 敖丙 sprite: identical tiny green blob as 蝦兵/蟹將 battle, location still labels `龍宮殿`
+4. battle/boss - no player battler, empty blue noise background, menu cramped on blue line
+5. town/coast/palace HUD - labels garbled: `金030/气012` for HP/MP/Lv, unreadable, gold overlaps
+6. coast->palace - same battle BG reused for overworld water and boss room, no distinction
+7. title - bare text on black, green `◆◆◆` border clipped/unbalanced, no logo art
+8. clear - blank placeholder: only `過關` centered, no art/score/fanfare, looks unfinished
+
+**5. Verdict: FAIL** - Blocking art/tileset missing: palace garbled, boss indistinguishable, HUD text unreadable. Not shippable despite automated CPU clear.
